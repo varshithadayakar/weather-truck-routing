@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -97,19 +98,43 @@ class ForecastTests(SimpleTestCase):
                 "snowfall": [0] * hours,
             }
 
-        with patch("routing.services.get_json", side_effect=[
-            {"hourly": hourly(72)}, {"hourly": hourly(120)}
-        ]) as get_json:
-            services.forecasts(points, 3)
-            services.forecasts(points, 3)
-            services.forecasts(points, 5)
+        with patch.dict(os.environ, {"OPEN_METEO_API_KEY": ""}):
+            with patch("routing.services.get_json", side_effect=[
+                {"hourly": hourly(72)}, {"hourly": hourly(120)}
+            ]) as get_json:
+                services.forecasts(points, 3)
+                services.forecasts(points, 3)
+                services.forecasts(points, 5)
 
         self.assertEqual(get_json.call_count, 2)
+        self.assertEqual(
+            [call.args[0] for call in get_json.call_args_list],
+            ["https://api.open-meteo.com/v1/forecast"] * 2,
+        )
         self.assertEqual(
             [call.args[1]["forecast_days"] for call in get_json.call_args_list],
             [3, 5],
         )
+        self.assertNotIn("apikey", get_json.call_args.args[1])
         self.assertEqual(len(get_json.call_args.args[1]["latitude"].split(",")), 1)
+
+    def test_customer_api_key_uses_private_endpoint_without_leaking_key_on_error(self):
+        secret = "test-api-key"
+        response = requests.Response()
+        response.status_code = 429
+        with patch.dict(os.environ, {"OPEN_METEO_API_KEY": secret}):
+            with patch("routing.services.requests.get", return_value=response) as get:
+                with self.assertRaisesRegex(
+                    services.ServiceError, "rate limit reached \\(HTTP 429\\)"
+                ) as error:
+                    services.forecasts([(40.0, -105.0)], 1)
+
+        self.assertEqual(
+            get.call_args.args[0],
+            "https://customer-api.open-meteo.com/v1/forecast",
+        )
+        self.assertEqual(get.call_args.kwargs["params"]["apikey"], secret)
+        self.assertNotIn(secret, str(error.exception))
 
     def test_rate_limit_has_actionable_error(self):
         response = requests.Response()

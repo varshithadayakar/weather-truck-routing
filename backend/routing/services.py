@@ -1,5 +1,6 @@
 """Geocoding (Photon/Nominatim), routing (OSRM) and weather (Open-Meteo)."""
 import math
+import os
 import time
 
 import requests
@@ -146,12 +147,18 @@ def forecasts(points, forecast_days):
         batch = missing[i:i + 50]
         if i:
             time.sleep(0.5)
-        data = get_json("https://api.open-meteo.com/v1/forecast", {
+        params = {
             "latitude": ",".join(str(c[0]) for c in batch),
             "longitude": ",".join(str(c[1]) for c in batch),
             "hourly": "wind_speed_10m,rain,showers,snowfall",
             "wind_speed_unit": "mph", "precipitation_unit": "inch",
-            "timeformat": "unixtime", "forecast_days": forecast_days})
+            "timeformat": "unixtime", "forecast_days": forecast_days}
+        api_key = os.getenv("OPEN_METEO_API_KEY", "").strip()
+        endpoint = "https://api.open-meteo.com/v1/forecast"
+        if api_key:
+            endpoint = "https://customer-api.open-meteo.com/v1/forecast"
+            params["apikey"] = api_key
+        data = get_json(endpoint, params)
         for c, item in zip(batch, data if isinstance(data, list) else [data]):
             result[c] = item["hourly"]
             cache.set(f"wx:{c[0]}:{c[1]}", item["hourly"], 3600)

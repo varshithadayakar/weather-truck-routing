@@ -21,6 +21,8 @@ Run backend tests from `backend`:
 
 ## Deploy (Render)
 New Web Service, connect the repo, runtime Docker. Set `SECRET_KEY`.
+For reliable weather access, set `OPEN_METEO_API_KEY` as a secret environment variable in Render.
+This uses Open-Meteo's customer API; without a key, the app uses the rate-limited free endpoint.
 
 ## How it decides
 - Routes: OSRM; if it offers fewer than 3, detours are added through points beside the midpoint.
