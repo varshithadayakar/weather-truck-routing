@@ -38,7 +38,7 @@ export default function MapView({ data, selected, onSelect, hour }) {
     if (!data) return;
     const order = data.routes.map((_, i) => i).sort((a) => (a === selected ? 1 : -1));
     order.forEach((i) => L.polyline(data.routes[i].line, {
-      color: i === selected ? "#10243e" : "#6b7785", weight: i === selected ? 6 : 4 })
+      color: i === selected ? "#167c79" : "#83939d", weight: i === selected ? 5.5 : 3.5 })
       .bindTooltip(`Route ${i + 1}`, { sticky: true })
       .on("click", () => onSelect(i)).addTo(routes.current));
     data.routes.forEach((r, i) => r.checkpoints.forEach((c) =>
