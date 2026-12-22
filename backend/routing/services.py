@@ -1,4 +1,4 @@
-"""Geocoding (Nominatim), routing (OSRM) and weather (Open-Meteo)."""
+"""Geocoding (Photon/Nominatim), routing (OSRM) and weather (Open-Meteo)."""
 import math
 import time
 
@@ -13,13 +13,22 @@ class ServiceError(Exception):
     pass
 
 
-def get_json(url, params):
-    try:
-        res = requests.get(url, params=params, headers=HEADERS, timeout=30)
-        res.raise_for_status()
-        return res.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise ServiceError(f"{url.split('/')[2]} is unavailable. Try again shortly.") from exc
+def get_json(url, params, retries=2):
+    host, status = url.split("/")[2], "no response"
+    for attempt in range(retries + 1):
+        try:
+            res = requests.get(url, params=params, headers=HEADERS, timeout=30)
+            status = res.status_code
+            if status in (429, 500, 502, 503, 504) and attempt < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            res.raise_for_status()
+            return res.json()
+        except (requests.RequestException, ValueError):
+            if attempt == retries:
+                break
+            time.sleep(1.5 * (attempt + 1))
+    raise ServiceError(f"{host} is unavailable (status: {status}). Try again shortly.")
 
 
 def photon(place):
@@ -114,11 +123,12 @@ def sample(route, interval):
 
 
 def cell(point):
-    return (round(point[0], 1), round(point[1], 1))
+    """Snap to a 0.25 degree grid (about 17 miles) so nearby points share one forecast."""
+    return (round(point[0] * 4) / 4, round(point[1] * 4) / 4)
 
 
 def forecasts(points):
-    """Hourly forecast per ~7 mile grid cell, fetched in batches and cached."""
+    """Hourly forecast per grid cell, fetched in batches and cached for 30 minutes."""
     result, missing = {}, []
     for c in {cell(p) for p in points}:
         hit = cache.get(f"wx:{c[0]}:{c[1]}")
@@ -126,14 +136,16 @@ def forecasts(points):
             result[c] = hit
         else:
             missing.append(c)
-    for i in range(0, len(missing), 100):
-        batch = missing[i:i + 100]
+    for i in range(0, len(missing), 50):
+        batch = missing[i:i + 50]
+        if i:
+            time.sleep(0.5)
         data = get_json("https://api.open-meteo.com/v1/forecast", {
             "latitude": ",".join(str(c[0]) for c in batch),
             "longitude": ",".join(str(c[1]) for c in batch),
             "hourly": "wind_speed_10m,rain,showers,snowfall",
             "wind_speed_unit": "mph", "precipitation_unit": "inch",
-            "timeformat": "unixtime", "forecast_days": 16})
+            "timeformat": "unixtime", "forecast_days": 14})
         for c, item in zip(batch, data if isinstance(data, list) else [data]):
             result[c] = item["hourly"]
             cache.set(f"wx:{c[0]}:{c[1]}", item["hourly"], 1800)
