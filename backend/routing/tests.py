@@ -140,6 +140,19 @@ class ForecastTests(SimpleTestCase):
         response = requests.Response()
         response.status_code = 429
         with patch("routing.services.requests.get", return_value=response) as get:
-            with self.assertRaisesRegex(services.ServiceError, "rate limit reached \\(HTTP 429\\)"):
+            with self.assertRaisesRegex(
+                services.ServiceError,
+                "rate limit reached \\(HTTP 429\\).*OPEN_METEO_API_KEY",
+            ):
                 services.get_json("https://api.open-meteo.com/v1/forecast", {})
         get.assert_called_once()
+
+    def test_customer_api_rate_limit_points_to_account_quota(self):
+        response = requests.Response()
+        response.status_code = 429
+        with patch("routing.services.requests.get", return_value=response):
+            with self.assertRaisesRegex(
+                services.ServiceError,
+                "customer-api.open-meteo.com.*Check the API key's plan and quota",
+            ):
+                services.get_json("https://customer-api.open-meteo.com/v1/forecast", {})

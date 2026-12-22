@@ -30,6 +30,16 @@ def get_json(url, params, retries=2):
                 break
             time.sleep(1.5 * (attempt + 1))
     if status == 429:
+        if host == "api.open-meteo.com":
+            raise ServiceError(
+                f"{host} rate limit reached (HTTP 429). Configure OPEN_METEO_API_KEY "
+                "in Render Environment to use the customer endpoint; the free endpoint "
+                "may remain unavailable until its quota resets."
+            )
+        if host == "customer-api.open-meteo.com":
+            raise ServiceError(
+                f"{host} rate limit reached (HTTP 429). Check the API key's plan and quota."
+            )
         raise ServiceError(
             f"{host} rate limit reached (HTTP 429). Wait a few minutes before retrying."
         )
