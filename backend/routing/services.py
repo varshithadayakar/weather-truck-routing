@@ -22,17 +22,39 @@ def get_json(url, params):
         raise ServiceError(f"{url.split('/')[2]} is unavailable. Try again shortly.") from exc
 
 
+def photon(place):
+    data = get_json("https://photon.komoot.io/api/", {"q": place, "limit": 1})
+    features = data.get("features", [])
+    if not features:
+        return None
+    lon, lat = features[0]["geometry"]["coordinates"]
+    return (lat, lon)
+
+
+def nominatim(place):
+    data = get_json("https://nominatim.openstreetmap.org/search",
+                    {"q": place, "format": "json", "limit": 1})
+    return (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
+
+
 def geocode(place):
+    """Photon first (works from cloud hosts), Nominatim as a backup."""
     key = "geo:" + "-".join(place.lower().split())
-    hit = cache.get(key)
+    hit, failures = cache.get(key), 0
     if not hit:
-        data = get_json("https://nominatim.openstreetmap.org/search",
-                        {"q": place, "format": "json", "limit": 1})
-        if not data:
+        for lookup in (photon, nominatim):
+            try:
+                hit = lookup(place)
+            except ServiceError:
+                failures += 1
+                continue
+            if hit:
+                break
+        if not hit:
+            if failures == 2:
+                raise ServiceError("Place search is unavailable. Try again shortly.")
             raise ServiceError(f"Could not find “{place}”. Add a city and state.")
-        hit = (float(data[0]["lat"]), float(data[0]["lon"]))
         cache.set(key, hit, 86400)
-        time.sleep(1)  # Nominatim usage policy: 1 request per second
     return hit
 
 
