@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime, timezone
 
 from django.http import JsonResponse
@@ -35,7 +36,14 @@ def build_route(route, samples, weather, depart, load):
             "summary": risk.summarize(checkpoints, route["hours"])}
 
 
-def heatmap(routes, depart, load):
+def forecast_days_for_trip(depart, routes, now):
+    latest = max(depart + max(route["hours"], 48) * 3600 for route in routes)
+    first_forecast_hour = math.floor(now / 86400) * 86400
+    hours_needed = math.ceil((latest - first_forecast_hour) / 3600) + 1
+    return max(1, min(16, math.ceil(hours_needed / 24)))
+
+
+def heatmap(routes, depart, load, forecast_days):
     """Risk for hours 0-48 after departure on a three-lane corridor around the routes."""
     cells = {}
     for r in routes:
@@ -43,7 +51,7 @@ def heatmap(routes, depart, load):
             for d in (-0.25, 0, 0.25):
                 p = (point[0] + d, point[1] + d)
                 cells[(round(p[0] * 4), round(p[1] * 4))] = p
-    weather = services.forecasts(cells.values())
+    weather = services.forecasts(cells.values(), forecast_days)
     return [{"lat": p[0], "lon": p[1], "levels": [
         risk.classify(*services.weather_at(weather[services.cell(p)], depart + h * 3600), load)
         for h in range(49)]} for p in cells.values()]
@@ -59,9 +67,12 @@ def plan(request):
     try:
         raw = services.three_routes(services.geocode(origin), services.geocode(dest))
         samples = [services.sample(r, interval) for r in raw]
-        weather = services.forecasts([p for s in samples for p, _ in s])
+        forecast_days = forecast_days_for_trip(
+            depart, raw, datetime.now(timezone.utc).timestamp())
+        weather = services.forecasts(
+            [p for s in samples for p, _ in s], forecast_days)
         routes = [build_route(r, s, weather, depart, load) for r, s in zip(raw, samples)]
-        heat = heatmap(raw, depart, load)
+        heat = heatmap(raw, depart, load, forecast_days)
     except services.ServiceError as exc:
         return JsonResponse({"error": str(exc)}, status=502)
     best = min(range(len(routes)), key=lambda i: risk.rank_key(routes[i]["summary"]))

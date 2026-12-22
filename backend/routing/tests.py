@@ -1,9 +1,12 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import requests
+from django.core.cache import cache
 from django.test import Client, SimpleTestCase
 
-from . import risk
+from . import risk, services
+from .views import forecast_days_for_trip
 
 
 class RiskTests(SimpleTestCase):
@@ -45,12 +48,16 @@ class PlanApiTests(SimpleTestCase):
             patch("routing.views.services.geocode", return_value=(0, 0)),
             patch("routing.views.services.three_routes", return_value=[route]),
             patch("routing.views.services.sample", return_value=[]),
-            patch("routing.views.services.forecasts", return_value={}),
+            patch("routing.views.forecast_days_for_trip", return_value=3),
+            patch("routing.views.services.forecasts", return_value={}) as forecasts,
             patch("routing.views.build_route", return_value=planned_route),
-            patch("routing.views.heatmap", return_value=[]),
+            patch("routing.views.heatmap", return_value=[]) as heatmap,
         ):
             response = Client().post("/api/plan", data=payload, content_type="application/json")
 
+        forecasts.assert_called_once_with([], 3)
+        heatmap.assert_called_once_with([route], datetime.fromisoformat(departure).timestamp(),
+                                        35000.0, 3)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
             "routes": [planned_route],
@@ -65,3 +72,48 @@ class PlanApiTests(SimpleTestCase):
         self.assertEqual(response.json(), {
             "error": "Check all fields. Departure must be between now and 13 days ahead."
         })
+
+
+class ForecastTests(SimpleTestCase):
+    def tearDown(self):
+        cache.clear()
+
+    def test_forecast_days_cover_trip_and_heatmap_without_always_fetching_16_days(self):
+        route = {"hours": 24}
+        self.assertEqual(forecast_days_for_trip(3600, [route], 0), 3)
+        self.assertEqual(forecast_days_for_trip(24 * 3600, [route], 23 * 3600), 4)
+        self.assertEqual(forecast_days_for_trip(13 * 86400, [route], 0), 16)
+
+    def test_forecasts_coarsen_points_and_reuse_sufficient_cache(self):
+        points = [(39.70, -104.90), (39.74, -104.88)]
+        self.assertEqual(services.cell(points[0]), services.cell(points[1]))
+
+        def hourly(hours):
+            return {
+                "time": list(range(hours)),
+                "wind_speed_10m": [0] * hours,
+                "rain": [0] * hours,
+                "showers": [0] * hours,
+                "snowfall": [0] * hours,
+            }
+
+        with patch("routing.services.get_json", side_effect=[
+            {"hourly": hourly(72)}, {"hourly": hourly(120)}
+        ]) as get_json:
+            services.forecasts(points, 3)
+            services.forecasts(points, 3)
+            services.forecasts(points, 5)
+
+        self.assertEqual(get_json.call_count, 2)
+        self.assertEqual(
+            [call.args[1]["forecast_days"] for call in get_json.call_args_list],
+            [3, 5],
+        )
+        self.assertEqual(len(get_json.call_args.args[1]["latitude"].split(",")), 1)
+
+    def test_rate_limit_has_actionable_error(self):
+        response = requests.Response()
+        response.status_code = 429
+        with patch("routing.services.requests.get", return_value=response):
+            with self.assertRaisesRegex(services.ServiceError, "rate limit reached \\(HTTP 429\\)"):
+                services.get_json("https://api.open-meteo.com/v1/forecast", {})

@@ -34,3 +34,4 @@ New Web Service, connect the repo, runtime Docker. Set `SECRET_KEY`.
 - Wind is sustained speed, not gusts.
 - Heatmap hours are relative to departure.
 - Free public APIs have rate limits; long trips at 10 miles may hit them.
+- Forecast requests use a trip-sized horizon and cached ~17-mile grid cells to reduce weather API usage.

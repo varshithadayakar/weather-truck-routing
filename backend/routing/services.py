@@ -18,6 +18,14 @@ def get_json(url, params):
         res = requests.get(url, params=params, headers=HEADERS, timeout=30)
         res.raise_for_status()
         return res.json()
+    except requests.HTTPError as exc:
+        host = url.split("/")[2]
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        if status == 429:
+            raise ServiceError(
+                f"{host} rate limit reached (HTTP 429). Wait a few minutes before retrying."
+            ) from exc
+        raise ServiceError(f"{host} is unavailable (HTTP {status}). Try again shortly.") from exc
     except (requests.RequestException, ValueError) as exc:
         raise ServiceError(f"{url.split('/')[2]} is unavailable. Try again shortly.") from exc
 
@@ -92,15 +100,17 @@ def sample(route, interval):
 
 
 def cell(point):
-    return (round(point[0], 1), round(point[1], 1))
+    return (round(round(point[0] * 4) / 4, 2),
+            round(round(point[1] * 4) / 4, 2))
 
 
-def forecasts(points):
-    """Hourly forecast per ~7 mile grid cell, fetched in batches and cached."""
+def forecasts(points, forecast_days):
+    """Hourly forecasts per ~17 mile grid cell, fetched in batches and cached."""
     result, missing = {}, []
     for c in {cell(p) for p in points}:
-        hit = cache.get(f"wx:{c[0]}:{c[1]}")
-        if hit:
+        key = f"wx:{c[0]}:{c[1]}"
+        hit = cache.get(key)
+        if hit and len(hit.get("time", ())) >= forecast_days * 24:
             result[c] = hit
         else:
             missing.append(c)
@@ -111,10 +121,10 @@ def forecasts(points):
             "longitude": ",".join(str(c[1]) for c in batch),
             "hourly": "wind_speed_10m,rain,showers,snowfall",
             "wind_speed_unit": "mph", "precipitation_unit": "inch",
-            "timeformat": "unixtime", "forecast_days": 16})
+            "timeformat": "unixtime", "forecast_days": forecast_days})
         for c, item in zip(batch, data if isinstance(data, list) else [data]):
             result[c] = item["hourly"]
-            cache.set(f"wx:{c[0]}:{c[1]}", item["hourly"], 1800)
+            cache.set(f"wx:{c[0]}:{c[1]}", item["hourly"], 3600)
     return result
 
 
