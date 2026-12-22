@@ -37,17 +37,16 @@ def build_route(route, samples, weather, depart, load):
 
 def heatmap(routes, depart, load):
     """Risk for hours 0-48 after departure on a three-lane corridor around the routes."""
-    cells = {}
+    cells = set()
     for r in routes:
-        for point, _ in services.sample(r, 25):
-            for d in (-0.25, 0, 0.25):
-                p = (point[0] + d, point[1] + d)
-                cells[(round(p[0] * 4), round(p[1] * 4))] = p
-    weather = services.forecasts(cells.values())
+        for point, _ in services.sample(r, 30):
+            c = services.cell(point)
+            for d in (-0.5, 0, 0.5):
+                cells.add((c[0] + d, c[1] + d))
+    weather = services.forecasts(cells)
     return [{"lat": p[0], "lon": p[1], "levels": [
         risk.classify(*services.weather_at(weather[services.cell(p)], depart + h * 3600), load)
-        for h in range(49)]} for p in cells.values()]
-
+        for h in range(49)]} for p in cells]
 
 @require_POST
 def plan(request):
