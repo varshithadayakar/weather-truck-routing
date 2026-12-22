@@ -114,6 +114,7 @@ class ForecastTests(SimpleTestCase):
     def test_rate_limit_has_actionable_error(self):
         response = requests.Response()
         response.status_code = 429
-        with patch("routing.services.requests.get", return_value=response):
+        with patch("routing.services.requests.get", return_value=response) as get:
             with self.assertRaisesRegex(services.ServiceError, "rate limit reached \\(HTTP 429\\)"):
                 services.get_json("https://api.open-meteo.com/v1/forecast", {})
+        get.assert_called_once()

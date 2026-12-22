@@ -1,4 +1,4 @@
-"""Geocoding (Nominatim), routing (OSRM) and weather (Open-Meteo)."""
+"""Geocoding (Photon/Nominatim), routing (OSRM) and weather (Open-Meteo)."""
 import math
 import time
 
@@ -13,34 +13,61 @@ class ServiceError(Exception):
     pass
 
 
-def get_json(url, params):
-    try:
-        res = requests.get(url, params=params, headers=HEADERS, timeout=30)
-        res.raise_for_status()
-        return res.json()
-    except requests.HTTPError as exc:
-        host = url.split("/")[2]
-        status = exc.response.status_code if exc.response is not None else "unknown"
-        if status == 429:
-            raise ServiceError(
-                f"{host} rate limit reached (HTTP 429). Wait a few minutes before retrying."
-            ) from exc
-        raise ServiceError(f"{host} is unavailable (HTTP {status}). Try again shortly.") from exc
-    except (requests.RequestException, ValueError) as exc:
-        raise ServiceError(f"{url.split('/')[2]} is unavailable. Try again shortly.") from exc
+def get_json(url, params, retries=2):
+    host, status = url.split("/")[2], "no response"
+    for attempt in range(retries + 1):
+        try:
+            res = requests.get(url, params=params, headers=HEADERS, timeout=30)
+            status = res.status_code
+            if status in (500, 502, 503, 504) and attempt < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            res.raise_for_status()
+            return res.json()
+        except (requests.RequestException, ValueError):
+            if status == 429 or attempt == retries:
+                break
+            time.sleep(1.5 * (attempt + 1))
+    if status == 429:
+        raise ServiceError(
+            f"{host} rate limit reached (HTTP 429). Wait a few minutes before retrying."
+        )
+    raise ServiceError(f"{host} is unavailable (status: {status}). Try again shortly.")
+
+
+def photon(place):
+    data = get_json("https://photon.komoot.io/api/", {"q": place, "limit": 1})
+    features = data.get("features", [])
+    if not features:
+        return None
+    lon, lat = features[0]["geometry"]["coordinates"]
+    return (lat, lon)
+
+
+def nominatim(place):
+    data = get_json("https://nominatim.openstreetmap.org/search",
+                    {"q": place, "format": "json", "limit": 1})
+    return (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
 
 
 def geocode(place):
+    """Photon first (works from cloud hosts), Nominatim as a backup."""
     key = "geo:" + "-".join(place.lower().split())
-    hit = cache.get(key)
+    hit, failures = cache.get(key), 0
     if not hit:
-        data = get_json("https://nominatim.openstreetmap.org/search",
-                        {"q": place, "format": "json", "limit": 1})
-        if not data:
+        for lookup in (photon, nominatim):
+            try:
+                hit = lookup(place)
+            except ServiceError:
+                failures += 1
+                continue
+            if hit:
+                break
+        if not hit:
+            if failures == 2:
+                raise ServiceError("Place search is unavailable. Try again shortly.")
             raise ServiceError(f"Could not find “{place}”. Add a city and state.")
-        hit = (float(data[0]["lat"]), float(data[0]["lon"]))
         cache.set(key, hit, 86400)
-        time.sleep(1)  # Nominatim usage policy: 1 request per second
     return hit
 
 
@@ -100,6 +127,7 @@ def sample(route, interval):
 
 
 def cell(point):
+    """Snap to a 0.25 degree grid (about 17 miles) so nearby points share one forecast."""
     return (round(round(point[0] * 4) / 4, 2),
             round(round(point[1] * 4) / 4, 2))
 
@@ -114,8 +142,10 @@ def forecasts(points, forecast_days):
             result[c] = hit
         else:
             missing.append(c)
-    for i in range(0, len(missing), 100):
-        batch = missing[i:i + 100]
+    for i in range(0, len(missing), 50):
+        batch = missing[i:i + 50]
+        if i:
+            time.sleep(0.5)
         data = get_json("https://api.open-meteo.com/v1/forecast", {
             "latitude": ",".join(str(c[0]) for c in batch),
             "longitude": ",".join(str(c[1]) for c in batch),

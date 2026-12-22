@@ -7,8 +7,9 @@ export default function MapView({ data, selected, onSelect, hour }) {
 
   useEffect(() => {
     const m = (map.current = L.map(el.current, { preferCanvas: true }).setView([39, -97], 4));
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-      { attribution: "© OpenStreetMap contributors" }).addTo(m);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, referrerPolicy: "origin",
+      attribution: "© OpenStreetMap contributors" }).addTo(m);
     m.createPane("heat").style.zIndex = 350;
     heat.current = L.layerGroup().addTo(m);
     routes.current = L.layerGroup().addTo(m);
