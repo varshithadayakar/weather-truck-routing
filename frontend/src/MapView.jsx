@@ -7,9 +7,9 @@ export default function MapView({ data, selected, onSelect, hour }) {
 
   useEffect(() => {
     const m = (map.current = L.map(el.current, { preferCanvas: true }).setView([39, -97], 4));
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-      subdomains: "abcd", maxZoom: 19,
-      attribution: "© OpenStreetMap contributors © CARTO" }).addTo(m);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+      maxNativeZoom: 16, maxZoom: 18,
+      attribution: "Tiles © Esri, HERE, Garmin, OpenStreetMap contributors" }).addTo(m);
     m.createPane("heat").style.zIndex = 350;
     heat.current = L.layerGroup().addTo(m);
     routes.current = L.layerGroup().addTo(m);
