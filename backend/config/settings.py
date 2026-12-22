@@ -12,5 +12,6 @@ MIDDLEWARE = ["django.middleware.security.SecurityMiddleware",
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 DATABASES = {}
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 WHITENOISE_ROOT = BASE_DIR.parent / "frontend" / "dist"
 WHITENOISE_INDEX_FILE = True
